@@ -98,14 +98,7 @@ if let locConfig = configManager.current.locationTracking, locConfig.enabled {
     )
 }
 
-// 6. FinForge integration (optional — enabled via finforge config)
-var finforgeAction: FinForgeAction? = nil
-if let fc = configManager.current.finforge, fc.enabled {
-    finforgeAction = FinForgeAction(config: fc, reply: replyAction, log: log)
-    print("[Boot] FinForge integration enabled — polling \(fc.apiUrl)")
-}
-
-// 6b. KPI tracking (optional — enabled via kpi config)
+// 6. KPI tracking (optional — enabled via kpi config)
 var kpiManager: KPIManager? = nil
 if let kc = configManager.current.kpi, kc.enabled {
     kpiManager = KPIManager(config: kc, claude: claude, reply: replyAction, log: log)
@@ -158,10 +151,6 @@ requestEventKitAccess { granted in
     }
     watcher = w
     w.start()
-
-    // Wire FinForge to monitors and briefing
-    proactiveMonitor.finforgeAction = finforgeAction
-    morningBriefing.finforgeAction = finforgeAction
 
     // Wire KPI manager
     morningBriefing.kpiManager = kpiManager
