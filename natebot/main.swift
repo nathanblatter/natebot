@@ -44,6 +44,8 @@ let timezoneManager = TimezoneManager(claude: claude)
 // 3. Request EventKit access (Calendar + Reminders)
 let eventStore = EKEventStore()
 
+let eventKitAccessTimeout: TimeInterval = 20
+
 func requestEventKitAccess(completion: @escaping (Bool) -> Void) {
     var calGranted: Bool  = false
     var remGranted: Bool  = false
@@ -75,8 +77,27 @@ func requestEventKitAccess(completion: @escaping (Bool) -> Void) {
         }
     }
 
+    // Never let boot hang on this. A rebuilt (ad-hoc signed) binary can lose its
+    // TCC grant, and macOS then shows a consent prompt that nobody is there to
+    // answer on a locked, headless mini: the callbacks above never fire, and
+    // before this timeout the daemon sat here forever without ever starting the
+    // message watcher (2026-12-21: 20+ minutes deaf after a deploy). Proceed
+    // without Calendar/Reminders instead; a later grant still takes effect
+    // because EventKit calls are checked at use.
+    var finished = false  // touched on the main queue only
+    let finish: (Bool) -> Void = { granted in
+        if finished { return }
+        finished = true
+        completion(granted)
+    }
     group.notify(queue: .main) {
-        completion(calGranted && remGranted)
+        finish(calGranted && remGranted)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + eventKitAccessTimeout) {
+        if !finished {
+            print("[NateBot] EventKit access request unanswered after \(Int(eventKitAccessTimeout))s (pending macOS consent prompt?). Continuing boot without Calendar/Reminders.")
+            finish(false)
+        }
     }
 }
 
