@@ -10,7 +10,6 @@ class MorningBriefing {
     private let log: ActivityLog
     private var scheduledTimer: Timer?
     var locationTracker: LocationTracker?
-    var finforgeAction: FinForgeAction?
     var kpiManager: KPIManager?
     var canvasFeed: CanvasFeed?
     var timezoneManager: TimezoneManager?
@@ -62,25 +61,12 @@ class MorningBriefing {
     func send() {
         buildBriefing { [weak self] text in
             guard let self = self else { return }
-            if let finforge = self.finforgeAction {
-                finforge.briefing { financeBrief in
-                    let fullBriefing = text + "\n\n" + financeBrief
-                    self.reply.send(fullBriefing)
-                    self.log.append(from: "system", message: "morning_briefing",
-                                    action: "briefing", result: "sent", reply: "Briefing sent (with finance)")
-                    // Trigger KPI morning energy check-in after a short pause
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        self.kpiManager?.sendMorningCheckin()
-                    }
-                }
-            } else {
-                self.reply.send(text)
-                self.log.append(from: "system", message: "morning_briefing",
-                                action: "briefing", result: "sent", reply: "Briefing sent")
-                // Trigger KPI morning energy check-in after a short pause
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    self.kpiManager?.sendMorningCheckin()
-                }
+            self.reply.send(text)
+            self.log.append(from: "system", message: "morning_briefing",
+                            action: "briefing", result: "sent", reply: "Briefing sent")
+            // Trigger KPI morning energy check-in after a short pause
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                self.kpiManager?.sendMorningCheckin()
             }
         }
     }

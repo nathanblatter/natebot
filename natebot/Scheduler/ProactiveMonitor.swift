@@ -10,7 +10,6 @@ class ProactiveMonitor {
     private let systemAction: SystemAction
     private let reply: ReplyAction
     private let log: ActivityLog
-    var finforgeAction: FinForgeAction?
 
     // Snooze: suppress all proactive alerts until this time
     private(set) var snoozeUntil: Date = .distantPast
@@ -51,9 +50,9 @@ class ProactiveMonitor {
             case "system":
                 schedule(interval: interval) { [weak self] in self?.runSystemCheck(cfg: monitorConfig) }
             case "finforge_poll":
-                schedule(interval: interval) { [weak self] in
-                    self?.finforgeAction?.pollPending { }
-                }
+                // The FinForge integration was removed; configs written before
+                // that may still list this monitor. Skip it without scheduling.
+                print("[ProactiveMonitor] Ignoring retired monitor type: finforge_poll")
             default:
                 print("[ProactiveMonitor] Unknown monitor type: \(monitorConfig.type)")
             }

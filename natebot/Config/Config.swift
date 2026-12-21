@@ -16,7 +16,6 @@ struct Config: Codable {
     let calendars: CalendarConfig
     let reminderLists: ReminderListConfig
     let locationTracking: LocationConfig?
-    let finforge: FinForgeConfig?
     let kpi: KPIConfig?
     let canvas: CanvasConfig?
     let webUIPort: Int
@@ -30,7 +29,7 @@ struct Config: Codable {
         case briefing, log, apps, monitors, calendars
         case reminderLists = "reminder_lists"
         case locationTracking = "location_tracking"
-        case finforge, kpi, canvas
+        case kpi, canvas
         case webUIPort = "webui_port"
         case webUIHost = "webui_host"
     }
@@ -48,7 +47,6 @@ struct Config: Codable {
         calendars     = try c.decode(CalendarConfig.self, forKey: .calendars)
         reminderLists = try c.decode(ReminderListConfig.self, forKey: .reminderLists)
         locationTracking = try c.decodeIfPresent(LocationConfig.self, forKey: .locationTracking)
-        finforge      = try c.decodeIfPresent(FinForgeConfig.self, forKey: .finforge)
         kpi           = try c.decodeIfPresent(KPIConfig.self, forKey: .kpi)
         canvas        = try c.decodeIfPresent(CanvasConfig.self, forKey: .canvas)
         webUIPort     = try c.decodeIfPresent(Int.self, forKey: .webUIPort) ?? 47382
@@ -136,20 +134,6 @@ struct ReminderListConfig: Codable {
     enum CodingKeys: String, CodingKey {
         case defaultList = "default"
         case work, school
-    }
-}
-
-struct FinForgeConfig: Codable {
-    let enabled: Bool
-    let apiUrl: String      // "http://localhost:8001/api/v1"
-    let apiKey: String
-    let pollIntervalSeconds: Int  // 60
-
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case apiUrl = "api_url"
-        case apiKey = "api_key"
-        case pollIntervalSeconds = "poll_interval_seconds"
     }
 }
 
