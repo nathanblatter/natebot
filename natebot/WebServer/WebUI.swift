@@ -145,8 +145,8 @@ enum WebUI {
       <div class="form-section">
         <h3>General</h3>
         <label>Trusted Sender</label><input id="cfg-trusted-sender">
-        <label>Passphrase</label><input id="cfg-passphrase">
-        <label>Claude API Key</label><input id="cfg-claude-api-key">
+        <label>Passphrase</label><input id="cfg-passphrase" type="password" autocomplete="new-password" placeholder="unchanged">
+        <label>Claude API Key</label><input id="cfg-claude-api-key" type="password" autocomplete="off" placeholder="unchanged">
         <label>Web UI Port</label><input id="cfg-webui-port" type="number">
       </div>
       <div class="form-section">
@@ -243,6 +243,11 @@ enum WebUI {
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<form id="login" onsubmit="signIn(event)" style="display:none;position:fixed;inset:0;background:var(--bg);align-items:center;justify-content:center;flex-direction:column;gap:10px">
+  <label for="login-token">NateBot passphrase</label>
+  <input id="login-token" type="password" autocomplete="current-password" style="width:260px">
+  <button class="btn">Sign in</button>
+</form>
 
 <script>
 // ── Utils ──────────────────────────────────────────────────────────────────
@@ -255,13 +260,26 @@ function showToast(msg, err) {
   setTimeout(() => t.style.display = 'none', 3000);
 }
 
+function signIn(e) {
+  e.preventDefault();
+  localStorage.setItem('natebot_token', document.getElementById('login-token').value);
+  location.reload();
+}
+
 async function api(method, path, body) {
   const opts = { method, headers: {} };
   if (body !== undefined) {
     opts.headers['content-type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
+  const token = localStorage.getItem('natebot_token');
+  if (token) opts.headers['x-api-key'] = token;
   const r = await fetch(path, opts);
+  if (r.status === 401) {
+    localStorage.removeItem('natebot_token');
+    document.getElementById('login').style.display = 'flex';
+    throw new Error('sign in first');
+  }
   return r.json().catch(() => ({}));
 }
 
@@ -392,7 +410,7 @@ async function saveConfig() {
       work: document.getElementById('cfg-rem-work').value, school: document.getElementById('cfg-rem-school').value };
   }
   const r = await api('PUT', '/api/config', cfg);
-  if (r.status === 'saved') { showToast('Config saved'); loadConfig(); }
+  if (r.status === 'saved') { showToast('Saved. NateBot is restarting…'); setTimeout(() => location.reload(), 30000); }
   else showToast('Save failed: ' + (r.error || JSON.stringify(r)), true);
 }
 

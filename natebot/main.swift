@@ -135,7 +135,7 @@ if let cc = configManager.current.canvas, let feed = CanvasFeed(config: cc) {
 }
 
 // 7. The brain — headless Claude Code session orchestrator
-let brain = BrainSession(apiKey: configManager.current.claudeApiKey, reply: replyAction, log: log)
+let brain = BrainSession(apiKey: configManager.current.claudeApiKey, webToken: configManager.current.webToken, reply: replyAction, log: log)
 
 // 8. Proactive monitors + morning briefing
 let proactiveMonitor = ProactiveMonitor(
@@ -168,6 +168,20 @@ func handleInbound(_ message: Inbound) {
     let formatter = timezoneManager.formatter(format: "EEE MMM d, HH:mm")
     brain.handle(message.text, attachments: message.attachments,
                  replyTo: original.map { ($0.text, formatter.string(from: $0.date)) })
+}
+
+/// Most settings are read once at startup, and natebot-inbox holds the web token too: start both
+/// again. launchd brings this process back.
+func restartWithNewConfig() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        let kick = Process()
+        kick.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        kick.arguments = ["kickstart", "-k", "gui/\(getuid())/com.natebot.inbox"]
+        try? kick.run()
+        kick.waitUntilExit()
+        print("[NateBot] Config saved; restarting.")
+        exit(0)
+    }
 }
 
 /// natebot-inbox cannot read Messages. Say so once per run instead of going quietly deaf.
@@ -228,10 +242,11 @@ requestEventKitAccess { granted in
         brain: brain,
         canvasFeed: canvasFeed,
         onInbound: handleInbound,
-        onInboxError: handleInboxError
+        onInboxError: handleInboxError,
+        onConfigSaved: restartWithNewConfig
     )
     let webServer = WebServer(router: webRouter)
-    webServer.start(host: configManager.current.webUIHost, port: configManager.current.webUIPort)
+    webServer.start(hosts: ["127.0.0.1", configManager.current.webUIHost], port: configManager.current.webUIPort)
 
     // Send startup message
     let ts = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short)

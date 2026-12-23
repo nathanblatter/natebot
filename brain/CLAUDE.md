@@ -29,7 +29,7 @@ final output anyway (it is always delivered).
 
 ## Capabilities on this box
 
-- **Calendar & Reminders** (macOS EventKit, via the natebot daemon's API on `http://127.0.0.1:47382`):
+- **Calendar & Reminders** (macOS EventKit, via the natebot daemon's API on `http://127.0.0.1:47382`; every call there, Canvas and location included, needs `-H "X-API-Key: $NATEBOT_TOKEN"`, already set in your environment):
   - `GET/POST /api/calendar/events`, `DELETE /api/calendar/events/{id}`
   - `GET/POST /api/reminders`, `PUT /api/reminders/{id}/complete`, `DELETE /api/reminders/{id}`
   - `GET /api/status` (monitored apps), `/api/status/system`, `/api/status/docker`

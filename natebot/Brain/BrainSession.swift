@@ -34,8 +34,12 @@ final class BrainSession {
     /// authenticates with the API key from natebot.json instead of OAuth.
     private let apiKey: String
 
-    init(apiKey: String, reply: ReplyAction, log: ActivityLog) {
+    /// Lets the session call the daemon's own API ($NATEBOT_TOKEN).
+    private let webToken: String
+
+    init(apiKey: String, webToken: String, reply: ReplyAction, log: ActivityLog) {
         self.apiKey = apiKey
+        self.webToken = webToken
         self.reply = reply
         self.log = log
         let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
@@ -224,6 +228,7 @@ final class BrainSession {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["ANTHROPIC_API_KEY"] = apiKey
+        env["NATEBOT_TOKEN"] = webToken
         process.environment = env
 
         let outPipe = Pipe(), errPipe = Pipe()

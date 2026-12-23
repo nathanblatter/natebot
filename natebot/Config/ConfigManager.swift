@@ -22,6 +22,7 @@ class ConfigManager {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(newConfig)
         try data.write(to: configURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
         queue.async(flags: .barrier) { self._current = newConfig }
     }
 }

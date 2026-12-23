@@ -7,8 +7,7 @@ struct Config: Codable {
     /// Nathan's other iMessage addresses. Swipe replies from them to a natebot text count as his.
     let trustedAliases: [String]?
     let passphrase: String
-    /// Auth token for POST /api/chat (Apple Shortcuts webhook). Optional —
-    /// falls back to the passphrase when absent.
+    /// Token for the web API, webhooks included. Optional: the passphrase when absent.
     let chatToken: String?
     let claudeApiKey: String
     let briefing: BriefingConfig
@@ -55,6 +54,14 @@ struct Config: Codable {
         canvas        = try c.decodeIfPresent(CanvasConfig.self, forKey: .canvas)
         webUIPort     = try c.decodeIfPresent(Int.self, forKey: .webUIPort) ?? 47382
         webUIHost     = try c.decodeIfPresent(String.self, forKey: .webUIHost) ?? "127.0.0.1"
+    }
+}
+
+extension Config {
+    var webToken: String { chatToken ?? passphrase }
+
+    var dictionary: [String: Any]? {
+        (try? JSONEncoder().encode(self)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 }
 

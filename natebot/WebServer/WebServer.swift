@@ -78,7 +78,7 @@ final class NateBotHTTPHandler: ChannelInboundHandler {
 
 final class WebServer {
     private let router: WebRouter
-    private var serverChannel: Channel?
+    private var serverChannels: [Channel] = []
     private let group: MultiThreadedEventLoopGroup
 
     init(router: WebRouter) {
@@ -86,7 +86,9 @@ final class WebServer {
         self.group  = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     }
 
-    func start(host: String = "127.0.0.1", port: Int) {
+    /// Listens on each address. One that is not there yet (Tailscale comes up after boot) is tried
+    /// again until it is.
+    func start(hosts: [String], port: Int) {
         let router = self.router
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
@@ -99,17 +101,23 @@ final class WebServer {
             .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
 
+        for host in Set(hosts) { listen(bootstrap, host: host, port: port, attempt: 1) }
+    }
+
+    private func listen(_ bootstrap: ServerBootstrap, host: String, port: Int, attempt: Int) {
         do {
-            let channel = try bootstrap.bind(host: host, port: port).wait()
-            serverChannel = channel
+            serverChannels.append(try bootstrap.bind(host: host, port: port).wait())
             print("[NateBot] Web UI available at http://\(host):\(port)")
         } catch {
-            print("[NateBot] ERROR: Could not start web server on port \(port): \(error)")
+            if attempt == 1 { print("[NateBot] Could not listen on \(host):\(port), will keep trying: \(error)") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [self] in
+                listen(bootstrap, host: host, port: port, attempt: attempt + 1)
+            }
         }
     }
 
     func stop() {
-        try? serverChannel?.close().wait()
+        for channel in serverChannels { try? channel.close().wait() }
         try? group.syncShutdownGracefully()
     }
 }

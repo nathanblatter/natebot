@@ -15,6 +15,7 @@ let package = Package(
             dependencies: [
                 "InboxCore",
                 "Checkins",
+                "WebAccess",
                 .product(name: "NIO", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
             ],
@@ -29,7 +30,9 @@ let package = Package(
         .executableTarget(name: "natebot-inbox", dependencies: ["InboxCore"], path: "natebot-inbox"),
         .target(name: "InboxCore", path: "InboxCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .target(name: "Checkins", path: "Checkins"),
+        .target(name: "WebAccess", path: "WebAccess"),
         .testTarget(name: "InboxCoreTests", dependencies: ["InboxCore"], path: "Tests/InboxCoreTests"),
         .testTarget(name: "CheckinsTests", dependencies: ["Checkins"], path: "Tests/CheckinsTests"),
+        .testTarget(name: "WebAccessTests", dependencies: ["WebAccess"], path: "Tests/WebAccessTests"),
     ]
 )
