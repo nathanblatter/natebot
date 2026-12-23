@@ -1,5 +1,6 @@
 {
   "trusted_sender": "you@icloud.com",
+  "trusted_aliases": ["+15550100000"],
   "passphrase": "your-passphrase",
   "claude_api_key": "sk-ant-...",
   "briefing": {

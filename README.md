@@ -13,8 +13,6 @@ NateBot/
 │   └── ClaudeAPI.swift         # Raw HTTP client for Anthropic API
 ├── Config/
 │   └── Config.swift            # JSON config loader & decodable structs
-├── Watcher/
-│   └── MessageWatcher.swift    # SQLite poller for ~/Library/Messages/chat.db
 ├── Router/
 │   ├── CommandRouter.swift     # Deterministic slash-command parser
 │   └── NLPRouter.swift         # Natural language → Claude → action JSON
@@ -32,6 +30,20 @@ NateBot/
 └── Resources/
     └── natebot.json            # Config template
 ```
+
+### Messages in: `natebot-inbox`
+
+`natebot-inbox/` is a separate program (launchd agent `com.natebot.inbox`) that polls `chat.db` and posts
+Nathan's messages to the daemon's `POST /api/inbox`. It is separate because macOS ties Full Disk Access to the
+exact build: deploys replace it only when `natebot-inbox/` or `InboxCore/` changed, and then the grant must be
+given again (the daemon texts Nathan once if the reader is refused). Its place in the database is kept in
+`~/.config/natebot/inbox-cursor`, so messages sent while the daemon restarts are not lost.
+
+Each message carries the one it swipe-replies to (`thread_originator_guid`). A swipe reply to a daily check-in is
+logged to that check-in's day, however old it is, and replying again corrects it; `Checkins/` recognises a
+check-in by its text, so nothing has to be remembered. A swipe reply to anything else goes to the brain together
+with the message it points at. Swipe replies also count from the addresses in `trusted_aliases` (an iPhone may
+answer from the phone number), but only to texts natebot sent.
 
 ---
 
@@ -67,7 +79,6 @@ Edit `~/.config/natebot/natebot.json`:
 2. Add all new Swift files to the `natebot` target:
    - `Claude/ClaudeAPI.swift`
    - `Config/Config.swift`
-   - `Watcher/MessageWatcher.swift`
    - `Router/CommandRouter.swift`
    - `Router/NLPRouter.swift`
    - `Actions/CalendarAction.swift`
@@ -95,7 +106,7 @@ NateBot requires several permissions. Grant them **before** installing:
 
 | Permission | Where | Why |
 |---|---|---|
-| **Full Disk Access** | System Settings → Privacy & Security → Full Disk Access | Read `~/Library/Messages/chat.db` |
+| **Full Disk Access** (for `natebot-inbox`, not `natebot`) | System Settings → Privacy & Security → Full Disk Access | Read `~/Library/Messages/chat.db` |
 | **Calendars** | System Settings → Privacy & Security → Calendars | Create/read events |
 | **Reminders** | System Settings → Privacy & Security → Reminders | Create/read reminders |
 | **Automation → Messages** | System Settings → Privacy & Security → Automation | Send iMessages via osascript |

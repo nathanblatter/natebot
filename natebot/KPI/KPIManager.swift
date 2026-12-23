@@ -1,11 +1,5 @@
 import Foundation
-
-// MARK: - Pending Check-in State
-
-private enum PendingCheckin: Equatable {
-    case morningEnergy
-    case nightlyMetrics
-}
+import Checkins
 
 // MARK: - KPIManager
 // Orchestrates all KPI check-in logic:
@@ -22,8 +16,8 @@ class KPIManager {
     private let log: ActivityLog
     private let dbURL: String
 
-    // State machine for awaiting check-in replies
-    private var pendingCheckin: PendingCheckin?
+    // The last check-in sent, for an answer that is not a swipe reply. Swipe replies need no state.
+    private var pendingCheckin: (checkin: Checkin, sent: Date)?
     private let stateLock = NSLock()
 
     // In-memory note accumulation — avoids a psql read on every /kpi note
@@ -63,18 +57,8 @@ class KPIManager {
 
     /// Called by MorningBriefing after the briefing message is sent.
     func sendMorningCheckin() {
-        let msg = """
-        Quick check-in:
-        Energy on waking (1-10): __
-        Reply with just a number, e.g. "7"
-        """
-        reply.send(msg)
+        reply.send(Checkin.morningEnergy.prompt)
         setPending(.morningEnergy)
-
-        // Auto-cancel after 4 hours if no reply
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4 * 3600) { [weak self] in
-            self?.clearPendingIfStill(.morningEnergy)
-        }
     }
 
     // MARK: - Part 2: Nightly Check-in (10 PM)
@@ -86,51 +70,55 @@ class KPIManager {
     }
 
     private func sendNightlyCheckin() {
-        let msg = """
-        End of day check-in:
-        Meaningful convos today: __
-        New people met: __
-        Ideas generated: __
-        Life satisfaction (1-10): __
-
-        Reply: 2, 1, 3, 7
-        """
-        reply.send(msg)
+        reply.send(Checkin.nightlyMetrics.prompt)
         setPending(.nightlyMetrics)
-
-        // Auto-cancel after 6 hours if no reply
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6 * 3600) { [weak self] in
-            self?.clearPendingIfStill(.nightlyMetrics)
-        }
     }
 
-    // MARK: - Pending Response Handler (called from MessageWatcher pipeline)
+    // MARK: - Check-in answers
 
-    /// Returns true if the message was consumed by a pending check-in.
-    /// Slash commands are never intercepted regardless of pending state.
-    func handlePendingResponse(_ message: String) -> Bool {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.hasPrefix("/") else { return false }
+    /// How long a plain (not swiped) message can still answer the last check-in.
+    private let plainAnswerWindow: TimeInterval = 6 * 3600
 
+    /// Returns true if the message answered a check-in. A swipe reply answers the check-in it
+    /// points at, however old, and is logged to that day; answering again corrects it.
+    func handleAnswer(_ text: String, swipedText: String?, swipedDate: Date?) -> Bool {
+        if let swipedText, let swipedDate {
+            guard let checkin = Checkin(sentText: swipedText) else { return false }
+            record(checkin, answer: text, day: dayString(swipedDate), fuzzy: true)
+            return true
+        }
         stateLock.lock()
         let pending = pendingCheckin
         stateLock.unlock()
-        guard let pending = pending else { return false }
+        guard let pending, Date().timeIntervalSince(pending.sent) < plainAnswerWindow,
+              pending.checkin.fields(from: text) != nil else { return false }
+        stateLock.lock()
+        pendingCheckin = nil
+        stateLock.unlock()
+        record(pending.checkin, answer: text, day: dayString(pending.sent), fuzzy: false)
+        return true
+    }
 
-        switch pending {
-        case .morningEnergy:
-            guard let n = parseEnergy(trimmed) else { return false } // not a valid energy reply
-            clearPendingIfStill(.morningEnergy)
-            client.ingest(["energy_am": n])
-            let replyMsg = "Logged energy: \(n)/10"
-            reply.send(replyMsg)
-            log.append(from: "user", message: trimmed, action: "kpi_energy_am", result: "ok", reply: replyMsg)
-            return true
+    private func record(_ checkin: Checkin, answer: String, day: String, fuzzy: Bool) {
+        if let fields = checkin.fields(from: answer) {
+            save(fields, of: checkin, day: day, answer: answer)
+        } else if fuzzy {
+            interpret(checkin, answer: answer, day: day)
+        }
+    }
 
-        case .nightlyMetrics:
-            clearPendingIfStill(.nightlyMetrics)
-            parseNightly(trimmed)
-            return true
+    private func save(_ fields: [String: Any], of checkin: Checkin, day: String, answer: String) {
+        client.ingest(fields.merging(["date": day]) { _, date in date }) { [weak self] ok in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let names = [("energy_am", "energy"), ("meaningful_convos", "convos"), ("new_people", "new people"),
+                             ("ideas_count", "ideas"), ("life_sat", "satisfaction")]
+                let logged = names.compactMap { key, name in fields[key].map { "\(name) \($0)" } }.joined(separator: ", ")
+                let when = day == self.todayString() ? "" : " for \(day)"
+                let msg = ok ? "Logged\(when): \(logged)" : "⚠️ Couldn't save that check-in. Swipe-reply again in a bit."
+                self.reply.send(msg)
+                self.log.append(from: "user", message: answer, action: "kpi_\(checkin.rawValue)", result: ok ? "ok" : "error", reply: msg)
+            }
         }
     }
 
@@ -385,69 +373,37 @@ class KPIManager {
         }
     }
 
-    // MARK: - Nightly Parsing Helpers
+    // MARK: - Free-text answers
 
-    private func parseNightly(_ text: String) {
-        let parts = text.components(separatedBy: ",").compactMap {
-            Int($0.trimmingCharacters(in: .whitespaces))
-        }
-        if parts.count == 4 {
-            let fields: [String: Any] = [
-                "meaningful_convos": parts[0],
-                "new_people":        parts[1],
-                "ideas_count":       parts[2],
-                "life_sat":          parts[3]
-            ]
-            client.ingest(fields)
-            let msg = "Logged. Convos: \(parts[0]), new people: \(parts[1]), ideas: \(parts[2]), satisfaction: \(parts[3])/10"
-            reply.send(msg)
-            log.append(from: "user", message: text, action: "kpi_nightly", result: "ok", reply: msg)
-        } else {
-            fuzzyParseNightly(text)
-        }
-    }
-
-    private func fuzzyParseNightly(_ message: String) {
+    /// An answer that is not in the expected format ("rough night, maybe a 5").
+    private func interpret(_ checkin: Checkin, answer: String, day: String) {
+        let fields: Set<String> = checkin == .morningEnergy
+            ? ["energy_am"] : ["meaningful_convos", "new_people", "ideas_count", "life_sat"]
         let system = """
-        Extract these metrics from the user's message. Return compact JSON only.
-        Fields: meaningful_convos (int), new_people (int), ideas_count (int), life_sat (int 1-10).
+        The user is answering this check-in:
+        \(checkin.prompt)
+        Extract the metrics from the answer. Return compact JSON only.
+        Fields: \(fields.sorted().joined(separator: ", ")), all int; energy_am and life_sat are 1-10.
         Omit fields you cannot determine. Return only a valid JSON object.
         """
-        claude.call(system: system, userMessage: message, maxTokens: 256) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let text):
-                guard let jsonStr = text.extractJSONObject(),
-                      let data = jsonStr.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      !json.isEmpty else {
-                    self.reply.send("Couldn't parse that. Try: 2, 1, 3, 7 (convos, new people, ideas, satisfaction)")
-                    return
+        claude.call(system: system, userMessage: answer, maxTokens: 256) { [weak self] result in
+            guard let self else { return }
+            var found: [String: Any] = [:]
+            if case .success(let text) = result, let data = text.extractJSONObject()?.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (key, value) in json where fields.contains(key) {
+                    guard let n = value as? Int, n >= 0 else { continue }
+                    if ["energy_am", "life_sat"].contains(key), !(1...10).contains(n) { continue }
+                    found[key] = n
                 }
-                self.client.ingest(json)
-                var parts: [String] = []
-                if let v = json["meaningful_convos"] { parts.append("convos: \(v)") }
-                if let v = json["new_people"]        { parts.append("new people: \(v)") }
-                if let v = json["ideas_count"]       { parts.append("ideas: \(v)") }
-                if let v = json["life_sat"]          { parts.append("satisfaction: \(v)/10") }
-                let msg = "Logged. " + parts.joined(separator: ", ")
-                self.reply.send(msg)
-                self.log.append(from: "user", message: message, action: "kpi_nightly_fuzzy", result: "ok", reply: msg)
-            case .failure:
-                self.reply.send("Couldn't parse that. Try: 2, 1, 3, 7 (convos, new people, ideas, satisfaction)")
             }
+            guard !found.isEmpty else {
+                let example = checkin == .morningEnergy ? "7" : "2, 1, 3, 7 (convos, new people, ideas, satisfaction)"
+                self.reply.send("Couldn't read that. Swipe-reply to the check-in with something like: \(example)")
+                return
+            }
+            self.save(found, of: checkin, day: day, answer: answer)
         }
-    }
-
-    private func parseEnergy(_ text: String) -> Int? {
-        // "7" or "7/10"
-        if let n = Int(text), (1...10).contains(n) { return n }
-        if let range = text.range(of: #"^(\d+)\s*/\s*10$"#, options: .regularExpression) {
-            let digits = String(text[range]).components(separatedBy: CharacterSet.decimalDigits.inverted)
-                .compactMap { Int($0) }.first
-            if let n = digits, (1...10).contains(n) { return n }
-        }
-        return nil
     }
 
     // MARK: - Output Formatters
@@ -508,15 +464,9 @@ class KPIManager {
 
     // MARK: - State Helpers
 
-    private func setPending(_ state: PendingCheckin) {
+    private func setPending(_ checkin: Checkin) {
         stateLock.lock()
-        pendingCheckin = state
-        stateLock.unlock()
-    }
-
-    private func clearPendingIfStill(_ state: PendingCheckin) {
-        stateLock.lock()
-        if pendingCheckin == state { pendingCheckin = nil }
+        pendingCheckin = (checkin, Date())
         stateLock.unlock()
     }
 
@@ -543,13 +493,15 @@ class KPIManager {
 
     // MARK: - Date Helper
 
-    private func todayString() -> String {
+    private func todayString() -> String { dayString(Date()) }
+
+    private func dayString(_ date: Date) -> String {
         (timezoneManager?.formatter(format: "yyyy-MM-dd") ?? {
             let df = DateFormatter()
             df.dateFormat = "yyyy-MM-dd"
             df.locale = Locale(identifier: "en_US_POSIX")
             return df
-        }()).string(from: Date())
+        }()).string(from: date)
     }
 }
 

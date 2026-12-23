@@ -2,9 +2,23 @@ name: Deploy
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
+  # On a GitHub-hosted Mac (free for this public repo), so a pull request never
+  # reaches the Mini.
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
   deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
@@ -13,6 +27,24 @@ jobs:
           # Scratch path outside the repo so checkout's git clean doesn't wipe
           # incremental build state between deploys.
           swift build -c release --scratch-path /Users/nathanblatter/.natebot-scratch
+          # natebot-inbox holds the Full Disk Access grant, which macOS ties to the
+          # exact build. Replace it only when its own code changed: a replaced one
+          # is refused until Nathan grants access again on the Mini.
+          INBOX_BUILD="$(git rev-parse HEAD:natebot-inbox HEAD:InboxCore | tr '\n' ' ')"
+          INBOX_RECORD=/Users/nathanblatter/.config/natebot/inbox-build
+          INBOX_BIN=/Users/nathanblatter/.local/bin/natebot-inbox
+          INBOX_PLIST=/Users/nathanblatter/Library/LaunchAgents/com.natebot.inbox.plist
+          if [ ! -x "$INBOX_BIN" ] || [ "$(cat "$INBOX_RECORD" 2>/dev/null || true)" != "$INBOX_BUILD" ]; then
+            launchctl unload "$INBOX_PLIST" 2>/dev/null || true
+            cp /Users/nathanblatter/.natebot-scratch/release/natebot-inbox "$INBOX_BIN.new"
+            mv -f "$INBOX_BIN.new" "$INBOX_BIN"
+            cp com.natebot.inbox.plist "$INBOX_PLIST"
+            launchctl load "$INBOX_PLIST"
+            printf '%s' "$INBOX_BUILD" > "$INBOX_RECORD"
+            echo "::warning title=Grant Full Disk Access::natebot-inbox was replaced. Turn it on again in System Settings > Privacy & Security > Full Disk Access."
+          else
+            echo "natebot-inbox unchanged; its Full Disk Access grant stays valid."
+          fi
           # Brain workspace: persona/environment docs for the headless Claude
           # Code sessions the daemon spawns. Lives outside the repo checkout.
           mkdir -p /Users/nathanblatter/natebot-brain/.claude

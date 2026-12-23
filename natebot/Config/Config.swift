@@ -4,6 +4,8 @@ import Foundation
 
 struct Config: Codable {
     let trustedSender: String
+    /// Nathan's other iMessage addresses. Swipe replies from them to a natebot text count as his.
+    let trustedAliases: [String]?
     let passphrase: String
     /// Auth token for POST /api/chat (Apple Shortcuts webhook). Optional —
     /// falls back to the passphrase when absent.
@@ -23,6 +25,7 @@ struct Config: Codable {
 
     enum CodingKeys: String, CodingKey {
         case trustedSender = "trusted_sender"
+        case trustedAliases = "trusted_aliases"
         case passphrase
         case chatToken = "chat_token"
         case claudeApiKey = "claude_api_key"
@@ -37,6 +40,7 @@ struct Config: Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         trustedSender = try c.decode(String.self, forKey: .trustedSender)
+        trustedAliases = try c.decodeIfPresent([String].self, forKey: .trustedAliases)
         passphrase    = try c.decode(String.self, forKey: .passphrase)
         chatToken     = try c.decodeIfPresent(String.self, forKey: .chatToken)
         claudeApiKey  = try c.decode(String.self, forKey: .claudeApiKey)

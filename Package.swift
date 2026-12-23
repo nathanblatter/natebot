@@ -13,17 +13,23 @@ let package = Package(
         .executableTarget(
             name: "natebot",
             dependencies: [
+                "InboxCore",
+                "Checkins",
                 .product(name: "NIO", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
             ],
             path: "natebot",
-            exclude: ["Resources"],
+            exclude: ["Resources", "natebot.entitlements"],
             resources: [
                 .copy("Resources/natebot.example.json")
-            ],
-            linkerSettings: [
-                .linkedLibrary("sqlite3")
             ]
-        )
+        ),
+        // Reads Messages for the daemon. Its own binary so that macOS's Full Disk
+        // Access grant, which is tied to the exact build, survives natebot deploys.
+        .executableTarget(name: "natebot-inbox", dependencies: ["InboxCore"], path: "natebot-inbox"),
+        .target(name: "InboxCore", path: "InboxCore", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .target(name: "Checkins", path: "Checkins"),
+        .testTarget(name: "InboxCoreTests", dependencies: ["InboxCore"], path: "Tests/InboxCoreTests"),
+        .testTarget(name: "CheckinsTests", dependencies: ["Checkins"], path: "Tests/CheckinsTests"),
     ]
 )

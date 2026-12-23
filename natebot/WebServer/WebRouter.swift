@@ -1,5 +1,6 @@
 import Foundation
 import NIOHTTP1
+import InboxCore
 
 // MARK: - WebRouter
 // Dispatches HTTP method + path to handlers.
@@ -14,6 +15,8 @@ final class WebRouter {
     private let systemAction: SystemAction
     private let brain: BrainSession
     private let canvasFeed: CanvasFeed?
+    private let onInbound: (Inbound) -> Void
+    private let onInboxError: (String) -> Void
 
     typealias ResponseCallback = (_ statusCode: Int, _ headers: [(String, String)], _ body: Data) -> Void
 
@@ -26,7 +29,9 @@ final class WebRouter {
         statusAction: StatusAction,
         systemAction: SystemAction,
         brain: BrainSession,
-        canvasFeed: CanvasFeed? = nil
+        canvasFeed: CanvasFeed? = nil,
+        onInbound: @escaping (Inbound) -> Void,
+        onInboxError: @escaping (String) -> Void
     ) {
         self.configManager   = configManager
         self.log             = log
@@ -37,6 +42,8 @@ final class WebRouter {
         self.systemAction    = systemAction
         self.brain           = brain
         self.canvasFeed      = canvasFeed
+        self.onInbound       = onInbound
+        self.onInboxError    = onInboxError
     }
 
     // MARK: - Dispatch
@@ -70,6 +77,26 @@ final class WebRouter {
         if method == .GET && path == "/" {
             let html = WebUI.html
             completion(200, [("content-type", "text/html; charset=utf-8")], Data(html.utf8))
+            return
+        }
+
+        // ── Inbox (natebot-inbox webhook) ────────────────────────────────────
+        // An Inbound message, or {"error": "..."} when Messages cannot be read.
+        // Same auth as /api/chat. Answers 202; the reader retries anything else.
+        if method == .POST && path == "/api/inbox" {
+            guard head.headers.first(name: "x-api-key") == configManager.current.chatToken ?? configManager.current.passphrase else {
+                errResp("unauthorized", status: 401)
+                return
+            }
+            if let message = try? JSONDecoder().decode(Inbound.self, from: body) {
+                DispatchQueue.main.async { self.onInbound(message) }
+            } else if let error = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] {
+                DispatchQueue.main.async { self.onInboxError(error) }
+            } else {
+                errResp("not a message")
+                return
+            }
+            json(["status": "accepted"], status: 202)
             return
         }
 
