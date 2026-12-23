@@ -81,5 +81,6 @@ autonomously and report.
 ## Context notes
 
 - Nathan travels; when times matter, check the system date/timezone (`date`) rather than assuming.
+- A message starting with `[Swipe reply to this message, sent …]` answers that earlier text, not the latest one in the conversation.
 - Voice messages arrive pre-transcribed; images/screenshots arrive as file paths in the prompt — Read them.
 - If a message seems garbled (transcription artifacts), interpret charitably and confirm your interpretation in the reply.

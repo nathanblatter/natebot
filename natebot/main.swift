@@ -1,13 +1,14 @@
 // NateBot — macOS iMessage Automation Daemon
 // Runs as a launchd agent. Every inbound iMessage is handed to a headless
 // Claude Code session (BrainSession) — there is no command routing in the
-// daemon. The daemon's jobs: watch chat.db, host the capability REST API
+// daemon. The daemon's jobs: take messages from natebot-inbox, host the capability REST API
 // (EventKit calendar/reminders, status, location), run scheduled briefings
 // and KPI check-ins, and relay replies.
 
 import Foundation
 import EventKit
 import Darwin
+import InboxCore
 
 // Disable stdout buffering so launchd log files get output immediately
 setbuf(stdout, nil)
@@ -153,7 +154,30 @@ let morningBriefing = MorningBriefing(
 
 // MARK: - Startup
 
-var watcher: MessageWatcher?
+/// Every message natebot-inbox delivers. Runs on the main queue.
+var delivered: [String] = []  // recent message guids: the reader repeats one whose answer it did not get
+func handleInbound(_ message: Inbound) {
+    guard !delivered.contains(message.guid) else { return }
+    delivered = delivered.suffix(199) + [message.guid]
+    let original = message.replyTo
+    if message.attachments.isEmpty, let km = kpiManager,
+       km.handleAnswer(message.text, swipedText: original?.text, swipedDate: original?.date) {
+        return
+    }
+    guard !message.text.isEmpty || !message.attachments.isEmpty else { return }
+    let formatter = timezoneManager.formatter(format: "EEE MMM d, HH:mm")
+    brain.handle(message.text, attachments: message.attachments,
+                 replyTo: original.map { ($0.text, formatter.string(from: $0.date)) })
+}
+
+/// natebot-inbox cannot read Messages. Say so once per run instead of going quietly deaf.
+var warnedInboxDown = false
+func handleInboxError(_ error: String) {
+    print("[NateBot] natebot-inbox cannot read Messages: \(error)")
+    guard !warnedInboxDown else { return }
+    warnedInboxDown = true
+    replyAction.send("⚠️ I can't read your replies. On the Mini: System Settings → Privacy & Security → Full Disk Access → turn on natebot-inbox.")
+}
 
 requestEventKitAccess { granted in
     if !granted {
@@ -161,17 +185,6 @@ requestEventKitAccess { granted in
         let warning = "⚠️ EventKit access not granted. Calendar and Reminder features are disabled. Check System Settings → Privacy."
         replyAction.send(warning)
     }
-
-    // Start message watcher — KPI check-in state machine intercepts replies to
-    // pending nightly check-ins; everything else goes straight to the brain.
-    let w = MessageWatcher(trustedSender: configManager.current.trustedSender) { rawMessage, attachments in
-        if attachments.isEmpty, let km = kpiManager, km.handlePendingResponse(rawMessage) {
-            return
-        }
-        brain.handle(rawMessage, attachments: attachments)
-    }
-    watcher = w
-    w.start()
 
     // Wire KPI manager
     morningBriefing.kpiManager = kpiManager
@@ -213,7 +226,9 @@ requestEventKitAccess { granted in
         statusAction: statusAction,
         systemAction: systemAction,
         brain: brain,
-        canvasFeed: canvasFeed
+        canvasFeed: canvasFeed,
+        onInbound: handleInbound,
+        onInboxError: handleInboxError
     )
     let webServer = WebServer(router: webRouter)
     webServer.start(host: configManager.current.webUIHost, port: configManager.current.webUIPort)

@@ -1,4 +1,5 @@
 import Foundation
+import InboxCore
 
 // MARK: - BrainSession
 // NateBot's reasoning engine: every inbound message is handed to a headless
@@ -46,13 +47,14 @@ final class BrainSession {
 
     // MARK: - Public
 
-    func handle(_ message: String, attachments: [InboundAttachment] = []) {
-        queue.async { self.run(message, attachments: attachments) }
+    /// `replyTo` is the message he swiped on, `sent` when it was sent (already formatted).
+    func handle(_ message: String, attachments: [InboundAttachment] = [], replyTo: (text: String, sent: String)? = nil) {
+        queue.async { self.run(message, attachments: attachments, replyTo: replyTo) }
     }
 
     // MARK: - Turn execution
 
-    private func run(_ message: String, attachments: [InboundAttachment]) {
+    private func run(_ message: String, attachments: [InboundAttachment], replyTo: (text: String, sent: String)?) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed == "new session" || trimmed == "reset session" {
             sessionID = nil
@@ -62,8 +64,11 @@ final class BrainSession {
             return
         }
 
-        let message = buildPrompt(text: message, attachments: attachments)
+        var message = buildPrompt(text: message, attachments: attachments)
         guard !message.isEmpty else { return }
+        if let replyTo {
+            message = "[Swipe reply to this message, sent \(replyTo.sent):\n\(replyTo.text.prefix(1500))]\n\n\(message)"
+        }
 
         if let last = lastUsed, Date().timeIntervalSince(last) > sessionMaxAge {
             sessionID = nil
