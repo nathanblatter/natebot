@@ -1,9 +1,11 @@
 import Foundation
 import NIOHTTP1
 import InboxCore
+import WebAccess
 
 // MARK: - WebRouter
-// Dispatches HTTP method + path to handlers.
+// Dispatches HTTP method + path to handlers. Every route but the page needs the
+// token (Config.webToken) as X-API-Key or Bearer.
 
 final class WebRouter {
     private let configManager: ConfigManager
@@ -17,6 +19,7 @@ final class WebRouter {
     private let canvasFeed: CanvasFeed?
     private let onInbound: (Inbound) -> Void
     private let onInboxError: (String) -> Void
+    private let onConfigSaved: () -> Void
 
     typealias ResponseCallback = (_ statusCode: Int, _ headers: [(String, String)], _ body: Data) -> Void
 
@@ -31,7 +34,8 @@ final class WebRouter {
         brain: BrainSession,
         canvasFeed: CanvasFeed? = nil,
         onInbound: @escaping (Inbound) -> Void,
-        onInboxError: @escaping (String) -> Void
+        onInboxError: @escaping (String) -> Void,
+        onConfigSaved: @escaping () -> Void
     ) {
         self.configManager   = configManager
         self.log             = log
@@ -44,6 +48,7 @@ final class WebRouter {
         self.canvasFeed      = canvasFeed
         self.onInbound       = onInbound
         self.onInboxError    = onInboxError
+        self.onConfigSaved   = onConfigSaved
     }
 
     // MARK: - Dispatch
@@ -73,6 +78,13 @@ final class WebRouter {
             json(["status": msg])
         }
 
+        guard WebAccess.allows(path: path, apiKey: head.headers.first(name: "x-api-key"),
+                               authorization: head.headers.first(name: "authorization"),
+                               token: configManager.current.webToken) else {
+            errResp("unauthorized", status: 401)
+            return
+        }
+
         // ── SPA ──────────────────────────────────────────────────────────────
         if method == .GET && path == "/" {
             let html = WebUI.html
@@ -82,12 +94,8 @@ final class WebRouter {
 
         // ── Inbox (natebot-inbox webhook) ────────────────────────────────────
         // An Inbound message, or {"error": "..."} when Messages cannot be read.
-        // Same auth as /api/chat. Answers 202; the reader retries anything else.
+        // Answers 202; the reader retries anything else.
         if method == .POST && path == "/api/inbox" {
-            guard head.headers.first(name: "x-api-key") == configManager.current.chatToken ?? configManager.current.passphrase else {
-                errResp("unauthorized", status: 401)
-                return
-            }
             if let message = try? JSONDecoder().decode(Inbound.self, from: body) {
                 DispatchQueue.main.async { self.onInbound(message) }
             } else if let error = (try? JSONDecoder().decode([String: String].self, from: body))?["error"] {
@@ -102,18 +110,9 @@ final class WebRouter {
 
         // ── Chat (Apple Shortcuts webhook) ───────────────────────────────────
         // Text: POST /api/chat {"message": "..."}. Voice: POST raw audio body
-        // with an audio/* content-type. Auth: X-API-Key or Bearer token
-        // (chat_token in config, falling back to the passphrase). Responds 202
+        // with an audio/* content-type. Responds 202
         // immediately — the brain's reply arrives over iMessage.
         if method == .POST && path == "/api/chat" {
-            let token = configManager.current.chatToken ?? configManager.current.passphrase
-            let provided = head.headers.first(name: "x-api-key")
-                ?? head.headers.first(name: "authorization").map { $0.replacingOccurrences(of: "Bearer ", with: "") }
-            guard provided == token else {
-                errResp("unauthorized", status: 401)
-                return
-            }
-
             let contentType = head.headers.first(name: "content-type") ?? ""
             if contentType.hasPrefix("audio/") || contentType == "application/octet-stream" {
                 guard !body.isEmpty else { errResp("empty audio body"); return }
@@ -144,20 +143,25 @@ final class WebRouter {
         // ── Config ───────────────────────────────────────────────────────────
         if path == "/api/config" {
             if method == .GET {
-                guard let data = try? JSONEncoder().encode(configManager.current) else { errResp("encode failed"); return }
-                completion(200, [("content-type", "application/json")], data)
+                guard let config = configManager.current.dictionary else { errResp("encode failed", status: 500); return }
+                json(WebAccess.redacted(config))
                 return
             }
             if method == .PUT {
-                guard let newConfig = try? JSONDecoder().decode(Config.self, from: body) else {
+                guard let edited = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                      let stored = configManager.current.dictionary,
+                      let data = try? JSONSerialization.data(withJSONObject: WebAccess.restored(edited, from: stored)),
+                      let newConfig = try? JSONDecoder().decode(Config.self, from: data) else {
                     errResp("invalid config JSON"); return
                 }
                 do {
                     try configManager.save(newConfig)
-                    ok("saved")
                 } catch {
                     errResp("save failed: \(error.localizedDescription)", status: 500)
+                    return
                 }
+                ok("saved")
+                onConfigSaved()
                 return
             }
         }
